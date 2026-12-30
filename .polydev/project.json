@@ -1,0 +1,13 @@
+{
+  "name": "NOVA MUSIC",
+  "templateId": "empty",
+  "agent": {
+    "profile": "light",
+    "planApproval": true,
+    "askUser": true
+  },
+  "devServerCommand": "python3 -m http.server 8000 --bind 127.0.0.1",
+  "scripts": {
+    "dev": "python3 -m http.server 8000 --bind 127.0.0.1"
+  }
+}
