@@ -1,5 +1,5 @@
-const CACHE = "nova-shell-v1";
-const SHELL = ["./", "./index.html", "./css/styles.css", "./js/app.js", "./js/db.js", "./manifest.json", "./assets/icons/icon.svg"];
+const CACHE = "nova-shell-v2";
+const SHELL = ["./", "./index.html", "./css/styles.css", "./js/app.js", "./js/db.js", "./js/backup.js", "./manifest.json", "./assets/icons/icon.svg"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)));
   self.skipWaiting();

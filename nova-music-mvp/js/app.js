@@ -1,4 +1,5 @@
-import { getAllSongs, getAudio, saveSong, updateSong, removeAll, getUsage, formatBytes } from "./db.js";
+import { getAllSongs, getAudio, saveSong, updateSong, removeAll, getUsage, getPersistenceStatus, requestPersistentStorage, getStorageEstimate, replaceLibrary, formatBytes } from "./db.js";
+import { createBackupArchive, readBackupArchive } from "./backup.js";
 
 const $ = (id) => document.getElementById(id);
 const audio = $("audio");
@@ -163,8 +164,77 @@ function closePlayer() { $("player-view").classList.remove("open"); $("player-vi
 function openSettings() { $("settings-view").classList.add("open"); $("settings-view").setAttribute("aria-hidden","false"); updateStorage(); }
 function closeSettings() { $("settings-view").classList.remove("open"); $("settings-view").setAttribute("aria-hidden","true"); }
 async function updateStorage() {
-  $("storage-info").textContent = await getUsage();
-  if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+  const [usage, protection] = await Promise.all([getUsage(), getPersistenceStatus()]);
+  $("storage-info").textContent = usage;
+  $("storage-protection-info").textContent = protection;
+  const protectedStorage = protection === "Persistent storage is enabled";
+  $("protect-storage").textContent = protectedStorage ? "Protected" : "Protect";
+  $("protect-storage").disabled = protectedStorage || !navigator.storage?.persist;
+}
+
+function downloadBackup(blob) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `nova-music-backup-${new Date().toISOString().slice(0, 10)}.zip`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+async function createLibraryBackup() {
+  if (!songs.length) return toast("Your library is empty. Import music before creating a backup.");
+  const button = $("backup-library");
+  button.disabled = true;
+  button.textContent = "Preparing…";
+  try {
+    const archive = await createBackupArchive(songs, getAudio);
+    downloadBackup(archive);
+    toast(`Backup created with ${songs.length} ${songs.length === 1 ? "song" : "songs"}.`);
+  } catch (error) {
+    console.error(error);
+    toast(error.message || "Could not create the music backup.");
+  } finally {
+    button.disabled = false;
+    button.textContent = "Backup";
+  }
+}
+
+async function restoreLibraryBackup(file) {
+  if (!file) return;
+  const button = $("restore-library");
+  button.disabled = true;
+  button.textContent = "Checking…";
+  try {
+    const backup = await readBackupArchive(file);
+    const totalBytes = backup.records.reduce((sum, record) => sum + record.blob.size, 0);
+    const estimate = await getStorageEstimate();
+    if (estimate?.quota && totalBytes > estimate.quota) {
+      throw new Error(`This backup needs ${formatBytes(totalBytes)}, which exceeds the browser's estimated total quota of ${formatBytes(estimate.quota)}.`);
+    }
+    const count = backup.records.length;
+    const confirmed = confirm(`Restore ${count} ${count === 1 ? "song" : "songs"} from this NOVA MUSIC backup? This replaces the music library currently stored in this browser.`);
+    if (!confirmed) return;
+
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+    if (currentUrl) URL.revokeObjectURL(currentUrl);
+    currentUrl = null;
+    currentId = null;
+    await replaceLibrary(backup.records);
+    await loadLibrary();
+    closeSettings();
+    toast(`Restored ${count} ${count === 1 ? "song" : "songs"}.`);
+  } catch (error) {
+    console.error(error);
+    toast(error.message || "Could not restore this backup.");
+  } finally {
+    button.disabled = false;
+    button.textContent = "Restore";
+    $("restore-file-input").value = "";
+  }
 }
 
 $("import-button").addEventListener("click", chooseFiles);
@@ -214,6 +284,19 @@ $("nav-settings").addEventListener("click", openSettings);
 $("close-settings").addEventListener("click", closeSettings);
 $("settings-import").addEventListener("click", chooseFiles);
 $("refresh-storage").addEventListener("click", updateStorage);
+$("protect-storage").addEventListener("click", async () => {
+  const button = $("protect-storage");
+  button.disabled = true;
+  button.textContent = "Checking…";
+  const result = await requestPersistentStorage();
+  await updateStorage();
+  if (!result.supported) toast("Persistent storage is not supported by this browser.");
+  else if (result.granted) toast("Persistent storage protection is enabled.");
+  else toast("The browser did not grant storage protection. Keep a separate backup.");
+});
+$("backup-library").addEventListener("click", createLibraryBackup);
+$("restore-library").addEventListener("click", () => $("restore-file-input").click());
+$("restore-file-input").addEventListener("change", event => restoreLibraryBackup(event.target.files?.[0]));
 $("clear-library").addEventListener("click", async () => {
   if (!confirm("Delete all imported music from NOVA MUSIC? This cannot be undone.")) return;
   audio.pause(); audio.removeAttribute("src"); currentId = null;

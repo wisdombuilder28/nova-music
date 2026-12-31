@@ -58,6 +58,24 @@ export async function updateSong(song) {
   });
 }
 
+export async function replaceLibrary(records) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(["songs", "audioFiles"], "readwrite");
+    const songStore = tx.objectStore("songs");
+    const audioStore = tx.objectStore("audioFiles");
+    songStore.clear();
+    audioStore.clear();
+    for (const record of records) {
+      songStore.put(record.song);
+      audioStore.put({ id: record.song.id, blob: record.blob });
+    }
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("The library restore was cancelled."));
+  });
+}
+
 export async function removeAll() {
   const db = await openDB();
   return new Promise((resolve, reject) => {
@@ -69,10 +87,38 @@ export async function removeAll() {
   });
 }
 
+export async function getStorageEstimate() {
+  if (!navigator.storage?.estimate) return null;
+  try {
+    const { usage = 0, quota = 0 } = await navigator.storage.estimate();
+    return { usage, quota, available: Math.max(0, quota - usage) };
+  } catch {
+    return null;
+  }
+}
+
+export async function getPersistenceStatus() {
+  if (!navigator.storage?.persisted) return "Not supported by this browser";
+  try {
+    return await navigator.storage.persisted() ? "Persistent storage is enabled" : "Browser-managed storage (not protected)";
+  } catch {
+    return "Could not check storage protection";
+  }
+}
+
+export async function requestPersistentStorage() {
+  if (!navigator.storage?.persist) return { supported: false, granted: false };
+  try {
+    return { supported: true, granted: await navigator.storage.persist() };
+  } catch {
+    return { supported: true, granted: false };
+  }
+}
+
 export async function getUsage() {
-  if (!navigator.storage?.estimate) return "Storage estimate unavailable";
-  const { usage = 0, quota = 0 } = await navigator.storage.estimate();
-  return `${formatBytes(usage)} used · ${formatBytes(quota)} available quota`;
+  const estimate = await getStorageEstimate();
+  if (!estimate) return "Storage estimate unavailable";
+  return `${formatBytes(estimate.usage)} used · ${formatBytes(estimate.available)} available`;
 }
 export function formatBytes(bytes) {
   if (!bytes) return "0 B";
